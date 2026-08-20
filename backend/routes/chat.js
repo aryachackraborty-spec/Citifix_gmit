@@ -3,7 +3,11 @@ const { authMiddleware } = require("../middleware/auth");
 const Groq = require("groq-sdk");
 
 const router = express.Router();
-const groq = new Groq({ apiKey: process.env.GROQ_API_KEY });
+
+const getGroqClient = () => {
+  const apiKey = process.env.GROQ_API_KEY || "dummy_key_for_dev";
+  return new Groq({ apiKey });
+};
 const GROQ_MODEL = process.env.GROQ_MODEL || "llama-3.3-70b-versatile";
 
 const SYSTEM_PROMPT = `You are CitiFix AI Assistant — a helpful, friendly civic engagement assistant.
@@ -38,7 +42,7 @@ router.post("/", authMiddleware, async (req, res) => {
         content: msg.content,
       }));
 
-    const completion = await groq.chat.completions.create({
+    const completion = await getGroqClient().chat.completions.create({
       model: GROQ_MODEL,
       messages: [
         { role: "system", content: SYSTEM_PROMPT },
@@ -82,7 +86,7 @@ Please generate a well-structured description for this issue. Use the following 
 
 Keep it under 3-4 short paragraphs. Do not include introductory conversational text like "Here is the description". Return ONLY the generated description text so it can be directly pasted into a text area.`;
 
-    const completion = await groq.chat.completions.create({
+    const completion = await getGroqClient().chat.completions.create({
       model: GROQ_MODEL,
       messages: [{ role: "user", content: prompt }],
       temperature: 0.5,

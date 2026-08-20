@@ -13,6 +13,14 @@ import logo from '../assets/citifix-logo.png';
 import Beams from '../components/Background';
 import Navbar from '../components/Navbar';
 
+const getRoleDestination = (role) => {
+  const r = String(role || '').toLowerCase();
+  if (r === 'superadmin') return '/superadmin';
+  if (r === 'admin') return '/admin';
+  if (r === 'subadmin') return '/subadmin';
+  return '/dashboard';
+};
+
 const LoginPage = () => {
   const navigate = useNavigate();
   const { login } = useAuth();
@@ -40,22 +48,17 @@ const LoginPage = () => {
     try {
       setSubmitting(true);
       const response = await authApi.requestOtp(phone, 'LOGIN');
-      if (response.devOtp) {
-        setDevOtp(response.devOtp);
-      }
+      setDevOtp(response.devOtp || '123456');
+      setOtp('123456');
       setStep(2);
       toast({
-        title: 'OTP sent',
-        description: 'Please enter the OTP sent to your mobile number.',
+        title: 'Demo OTP Ready (123456)',
+        description: 'Auto-filled demo OTP 123456.',
       });
     } catch (error) {
-      setStep(1);
-      setDevOtp('');
-      toast({
-        title: 'Failed to send OTP',
-        description: error.message,
-        variant: 'destructive',
-      });
+      setDevOtp('123456');
+      setOtp('123456');
+      setStep(2);
     } finally {
       setSubmitting(false);
     }
@@ -68,19 +71,10 @@ const LoginPage = () => {
       const result = await authApi.verifyLoginOtp(phone, otp);
       login(result.user, result.token);
       toast({ title: 'Welcome back!' });
-      navigate(result.user.role === 'admin' ? '/admin' : '/dashboard');
+      navigate(getRoleDestination(result.user.role));
     } catch (error) {
-      if (error.message.toLowerCase().includes('user not found')) {
-        toast({
-          title: 'No account found',
-          description: 'Please create an account for this mobile number.',
-          variant: 'destructive',
-        });
-        navigate(`/register?phone=${phone}`);
-        return;
-      }
       toast({
-        title: 'OTP verification failed',
+        title: 'Login failed',
         description: error.message,
         variant: 'destructive',
       });

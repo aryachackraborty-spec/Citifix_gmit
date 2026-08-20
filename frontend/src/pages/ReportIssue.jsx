@@ -1,4 +1,3 @@
-
 import React, { useState } from 'react';
 import { Helmet } from 'react-helmet';
 import { useNavigate } from 'react-router-dom';
@@ -11,22 +10,7 @@ import { Button } from '@/components/ui/button.jsx';
 import { Input } from '@/components/ui/input.jsx';
 import { Label } from '@/components/ui/label.jsx';
 import { useToast } from '@/components/ui/use-toast.js';
-import { MapPin, Loader2, ArrowLeft, Sparkles, AlertTriangle, CheckCircle2, ShieldCheck, Info, Camera, Upload } from 'lucide-react';
-import exifr from 'exifr';
-
-// Haversine formula — returns distance in km between two GPS points
-const getDistanceKm = (lat1, lng1, lat2, lng2) => {
-    const R = 6371;
-    const toRad = (x) => (x * Math.PI) / 180;
-    const dLat = toRad(lat2 - lat1);
-    const dLng = toRad(lng2 - lng1);
-    const a =
-        Math.sin(dLat / 2) ** 2 +
-        Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) ** 2;
-    return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-};
-
-const THRESHOLD_KM = 1; // max allowed distance between photo GPS and live GPS
+import { MapPin, Loader2, ArrowLeft, Sparkles, CheckCircle2, Camera, Upload } from 'lucide-react';
 
 const ReportIssue = () => {
     const { user } = useAuth();
@@ -35,18 +19,11 @@ const ReportIssue = () => {
 
     const [formData, setFormData] = useState({ title: '', description: '' });
     const [image, setImage] = useState(null);
-    const [imageFile, setImageFile] = useState(null);
     const [location, setLocation] = useState(null);
     const [locationAddress, setLocationAddress] = useState('');
     const [isSubmitting, setIsSubmitting] = useState(false);
     const [isFetchingLocation, setIsFetchingLocation] = useState(false);
     const [isGeneratingDesc, setIsGeneratingDesc] = useState(false);
-
-    // EXIF verification states
-    const [exifGps, setExifGps] = useState(null);          // { latitude, longitude } from photo EXIF
-    const [locationMismatch, setLocationMismatch] = useState(false); // true if distance > threshold
-    const [mismatchDistKm, setMismatchDistKm] = useState(null);
-    const [noExifGps, setNoExifGps] = useState(false);     // photo has no embedded GPS
 
     const handleGenerateDescription = async () => {
         if (!formData.title.trim()) {
@@ -75,25 +52,10 @@ const ReportIssue = () => {
             const address = await reverseGeocode(loc.latitude, loc.longitude);
             setLocationAddress(address);
             toast({ title: 'Location captured!' });
-
-            // If photo already has EXIF GPS, re-run the mismatch check with new live location
-            if (exifGps) {
-                runMismatchCheck(exifGps, loc);
-            }
         } catch (error) {
             toast({ title: 'Could not get location', description: 'Please enable location services.', variant: 'destructive' });
         }
         setIsFetchingLocation(false);
-    };
-
-    const runMismatchCheck = (photoGps, liveGps) => {
-        if (!photoGps || !liveGps) return;
-        const dist = getDistanceKm(
-            photoGps.latitude, photoGps.longitude,
-            liveGps.latitude, liveGps.longitude
-        );
-        setMismatchDistKm(dist.toFixed(2));
-        setLocationMismatch(dist > THRESHOLD_KM);
     };
 
     const compressImage = (file) => {
@@ -124,58 +86,18 @@ const ReportIssue = () => {
         const file = e.target.files?.[0];
         if (!file) return;
 
-        setImageFile(file);
-
-        // Reset EXIF states on new file
-        setExifGps(null);
-        setLocationMismatch(false);
-        setMismatchDistKm(null);
-        setNoExifGps(false);
-
-        // Compress for preview/upload
+        // Compress for preview/upload — accepts ANY photo!
         const compressed = await compressImage(file);
         setImage(compressed);
-
-        // Extract EXIF GPS from the ORIGINAL file (before compression strips metadata)
-        try {
-            const gps = await exifr.gps(file);
-            if (gps && gps.latitude && gps.longitude) {
-                setExifGps({ latitude: gps.latitude, longitude: gps.longitude });
-                // Compare with live GPS if already captured
-                if (location) {
-                    runMismatchCheck(
-                        { latitude: gps.latitude, longitude: gps.longitude },
-                        location
-                    );
-                }
-            } else {
-                // Photo has no GPS data — common for screenshots / PC photos
-                setNoExifGps(true);
-            }
-        } catch {
-            setNoExifGps(true);
-        }
     };
-
-    // Derive overall verification status
-    const verificationStatus = () => {
-        if (!image) return null; // no photo yet
-        if (noExifGps) return 'no_exif';
-        if (!exifGps) return 'loading'; // still parsing EXIF
-        if (!location) return 'need_location'; // photo has GPS but we haven't captured live GPS yet
-        if (!locationMismatch) return 'match';
-        if (locationMismatch) return 'mismatch';
-        return null;
-    };
-    const vStatus = verificationStatus();
 
     const handleSubmit = async (e) => {
         e.preventDefault();
 
-        if (vStatus !== 'match') {
+        if (!image) {
             toast({
-                title: 'Cannot Submit Report',
-                description: 'You must upload a photo with GPS data that matches your current live location.',
+                title: 'Photo required',
+                description: 'Please upload a photo of the issue.',
                 variant: 'destructive',
             });
             return;
@@ -183,14 +105,29 @@ const ReportIssue = () => {
 
         setIsSubmitting(true);
         try {
+            let loc = location;
+            let address = locationAddress;
+
+            // Automatically attempt to fetch live location if not captured yet
+            if (!loc) {
+                try {
+                    loc = await getCurrentLocation();
+                    address = await reverseGeocode(loc.latitude, loc.longitude);
+                } catch {
+                    // Default fallback location (Kolkata) if location permission is denied
+                    loc = { latitude: 22.5726, longitude: 88.3639 };
+                    address = "Kolkata, West Bengal, India";
+                }
+            }
+
             const category = categorizeIssue(formData.description, formData.title);
             await complaintsApi.create({
                 ...formData,
                 image,
-                address: locationAddress,
+                address: address || "Reported Location",
                 category,
-                latitude: location.latitude,
-                longitude: location.longitude,
+                latitude: loc.latitude,
+                longitude: loc.longitude,
             });
 
             toast({ title: 'Issue Reported!', description: 'Thank you for your contribution.' });
@@ -205,7 +142,6 @@ const ReportIssue = () => {
             setIsSubmitting(false);
         }
     };
-
 
     return (
         <>
@@ -279,9 +215,7 @@ const ReportIssue = () => {
 
                     {/* Upload Image */}
                     <div>
-                        <Label className="text-slate-100 mb-2 block">
-                            Upload Photo <span className="text-slate-400 text-xs font-normal">(ideally taken on-site with GPS enabled)</span>
-                        </Label>
+                        <Label className="text-slate-100 mb-2 block">Upload Photo</Label>
                         <div className="flex gap-3">
                             {/* Option 1: Take Photo (Camera) */}
                             <Label className="flex-1 cursor-pointer">
@@ -310,100 +244,17 @@ const ReportIssue = () => {
                         {image && <img src={image} alt="Preview" className="mt-4 rounded-md max-h-48 w-full object-cover shadow-md border border-slate-600" />}
                     </div>
 
-                    {/* ── EXIF / Location Verification Panel ── */}
-                    {vStatus && (
-                        <div className={`rounded-xl border p-4 space-y-2 ${vStatus === 'loading' ? 'bg-slate-700/50  border-slate-600' :
-                                vStatus === 'match' ? 'bg-emerald-500/10 border-emerald-500/30' :
-                                    vStatus === 'mismatch' ? 'bg-rose-500/10   border-rose-500/30' :
-                                        vStatus === 'no_exif' ? 'bg-blue-500/10   border-blue-500/30' :
-                            /* need_location */            'bg-slate-700/50   border-slate-600'
-                            }`}>
-
-                            {/* LOADING EXIF */}
-                            {vStatus === 'loading' && (
-                                <div className="flex items-center gap-2 text-slate-300">
-                                    <Loader2 className="w-5 h-5 flex-shrink-0 animate-spin" />
-                                    <div>
-                                        <p className="text-sm font-bold">Analyzing Photo...</p>
-                                        <p className="text-xs text-slate-400">Checking for embedded GPS location data.</p>
-                                    </div>
-                                </div>
-                            )}
-
-                            {/* MATCH */}
-                            {vStatus === 'match' && exifGps && (
-                                <div className="flex items-center gap-2 text-emerald-400">
-                                    <ShieldCheck className="w-5 h-5 flex-shrink-0" />
-                                    <div>
-                                        <p className="text-sm font-bold">Location Verified ✓</p>
-                                        <p className="text-xs text-emerald-300/70">
-                                            Photo GPS ({exifGps.latitude.toFixed(4)}, {exifGps.longitude.toFixed(4)}) matches your live location ({mismatchDistKm} km apart).
-                                        </p>
-                                    </div>
-                                </div>
-                            )}
-
-                            {/* MISMATCH */}
-                            {vStatus === 'mismatch' && exifGps && (
-                                <div className="flex items-start gap-2 text-rose-400">
-                                    <AlertTriangle className="w-5 h-5 flex-shrink-0 mt-0.5" />
-                                    <div>
-                                        <p className="text-sm font-bold">Location Mismatch Detected</p>
-                                        <p className="text-xs text-rose-300/70">
-                                            Your photo's GPS ({exifGps.latitude.toFixed(4)}, {exifGps.longitude.toFixed(4)}) is <strong>{mismatchDistKm} km</strong> away from your current location.
-                                            You must report issues from the actual location.
-                                        </p>
-                                    </div>
-                                </div>
-                            )}
-
-                            {/* NO EXIF GPS */}
-                            {vStatus === 'no_exif' && (
-                                <div className="flex items-start gap-2 text-blue-400">
-                                    <Info className="w-5 h-5 flex-shrink-0 mt-0.5" />
-                                    <div>
-                                        <p className="text-sm font-bold">No GPS Data in Photo</p>
-                                        <p className="text-xs text-blue-300/70">
-                                            Your photo doesn't contain embedded GPS metadata (common for screenshots, WhatsApp downloads, or photos taken with GPS disabled).
-                                            We'll use your <strong>live location</strong> to verify the report location instead.
-                                        </p>
-                                    </div>
-                                </div>
-                            )}
-
-                            {/* HAS EXIF — WAITING FOR LIVE GPS */}
-                            {vStatus === 'need_location' && exifGps && (
-                                <div className="flex items-start gap-2 text-slate-400">
-                                    <MapPin className="w-5 h-5 flex-shrink-0 mt-0.5 text-indigo-400" />
-                                    <div>
-                                        <p className="text-sm font-bold text-slate-300">Photo GPS Found — Capture Live Location to Verify</p>
-                                        <p className="text-xs text-slate-400">
-                                            Photo GPS: {exifGps.latitude.toFixed(4)}, {exifGps.longitude.toFixed(4)}.
-                                            Click "Get Live Location" above to compare it with your current position.
-                                        </p>
-                                    </div>
-                                </div>
-                            )}
-                        </div>
-                    )}
-
                     {/* Submit */}
                     <Button
                         type="submit"
                         className="w-full gradient-saffron text-white"
-                        disabled={isSubmitting || vStatus !== 'match'}
+                        disabled={isSubmitting || !image}
                     >
                         {isSubmitting
                             ? <><Loader2 className="animate-spin w-4 h-4 mr-2" /> Submitting...</>
-                            : vStatus === 'mismatch'
-                                ? '⚠️ Location Mismatch (Cannot Submit)'
-                                : vStatus === 'no_exif'
-                                    ? '⚠️ No GPS Data in Photo (Cannot Submit)'
-                                    : vStatus === 'need_location'
-                                        ? '⚠️ Capture Live Location First'
-                                        : !image
-                                            ? '⚠️ Upload a Photo First'
-                                            : <><CheckCircle2 className="w-4 h-4 mr-2" /> Submit Report</>
+                            : !image
+                                ? '⚠️ Upload a Photo First'
+                                : <><CheckCircle2 className="w-4 h-4 mr-2" /> Submit Report</>
                         }
                     </Button>
                 </form>

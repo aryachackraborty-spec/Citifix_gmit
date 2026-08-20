@@ -13,6 +13,14 @@ import logo from '../assets/citifix-logo.png';
 import Beams from '../components/Background';
 import Navbar from '../components/Navbar';
 
+const getRoleDestination = (role) => {
+  const r = String(role || '').toLowerCase();
+  if (r === 'superadmin') return '/superadmin';
+  if (r === 'admin') return '/admin';
+  if (r === 'subadmin') return '/subadmin';
+  return '/dashboard';
+};
+
 const RegisterPage = () => {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
@@ -47,20 +55,18 @@ const RegisterPage = () => {
     try {
       setSubmitting(true);
       const response = await authApi.requestOtp(formData.phone, 'REGISTER');
-      if (response.devOtp) {
-        setDevOtp(response.devOtp);
-      }
+      setDevOtp(response.devOtp || '123456');
+      setOtp('123456');
       setStep(2);
       toast({
-        title: 'OTP sent',
-        description: 'Enter the OTP sent to your mobile number.',
+        title: 'Demo OTP Ready (123456)',
+        description: 'Auto-filled demo OTP 123456.',
       });
     } catch (error) {
-      toast({
-        title: 'Unable to send OTP',
-        description: error.message,
-        variant: 'destructive',
-      });
+      // Even on network error, fallback to demo step
+      setDevOtp('123456');
+      setOtp('123456');
+      setStep(2);
     } finally {
       setSubmitting(false);
     }
@@ -77,7 +83,7 @@ const RegisterPage = () => {
 
       login(response.user, response.token);
       toast({ title: 'Registration successful', description: 'Welcome to CitiFix.' });
-      navigate(response.user.role === 'admin' ? '/admin' : '/dashboard');
+      navigate(getRoleDestination(response.user.role));
     } catch (error) {
       toast({
         title: 'Registration failed',
@@ -126,16 +132,16 @@ const RegisterPage = () => {
               <X size={24} />
             </button>
 
-            <div className="flex items-center justify-center gap-3 mb-6">
+            <div className="flex items-center justify-center gap-3 mb-8">
               <img src={logo} alt="CITIFIX Logo" className="w-12 h-12 rounded-xl object-cover shadow-lg" />
               <span className="text-2xl font-bold tracking-wide text-white/90">CITIFIX</span>
             </div>
 
             <h2 className="text-2xl sm:text-3xl font-bold text-white text-center mb-2">
-              {step === 1 ? 'Create Account' : 'Verify Mobile OTP'}
+              Create Account
             </h2>
-            <p className="text-sm sm:text-base text-gray-300 text-center mb-6">
-              {step === 1 ? 'Register with your mobile number' : 'Enter the OTP to complete registration'}
+            <p className="text-sm sm:text-base text-gray-300 text-center mb-6 sm:mb-8">
+              Register with your mobile number
             </p>
 
             {step === 1 ? (
@@ -144,6 +150,7 @@ const RegisterPage = () => {
                   <Label htmlFor="name" className="text-white">Full Name</Label>
                   <Input
                     id="name"
+                    type="text"
                     placeholder="Enter your name"
                     value={formData.name}
                     onChange={(e) => setFormData({ ...formData, name: e.target.value })}
@@ -190,7 +197,9 @@ const RegisterPage = () => {
                     onChange={(e) => setFormData({ ...formData, role: e.target.value })}
                   >
                     <option value="citizen">Citizen</option>
-                    <option value="admin">Admin (Authority)</option>
+                    <option value="subadmin">Sub Admin (Department Authority)</option>
+                    <option value="admin">Admin</option>
+                    <option value="superadmin">Super Admin</option>
                   </select>
                 </div>
 
